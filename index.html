@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My Allowance</title>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef5f1;--card:#fff;--ink:#12332e;--soft:#547069;--line:#cfe0d8;--accent:#f2a900;--bad:#b23a2a;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1f1c;--card:#172c28;--ink:#e6f2ed;--soft:#9bb8af;--line:#2b4741;--bad:#ff8a75;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Bricolage Grotesque",system-ui,sans-serif}
+main{max-width:30rem;margin:auto;padding:1.25rem}
+h1{font-size:1.1rem;margin:0}
+section{background:var(--card);border-radius:14px;padding:1rem;margin-top:1rem}
+#hero{background:none;padding:.5rem 0}
+#big{font-size:clamp(2.6rem,13vw,4rem);font-weight:700;line-height:1.1;overflow-wrap:anywhere}
+.soft{color:var(--soft);margin:0}
+.bar{height:10px;background:var(--line);border-radius:9px;overflow:hidden;margin:.5rem 0}
+.bar i{display:block;height:100%;background:var(--accent)}
+label{display:grid;gap:.2rem;font-size:.9rem}
+input,select,button{font:inherit;color:inherit;padding:.6rem;border-radius:8px;border:1px solid var(--line);background:var(--card);width:100%}
+button{background:var(--accent);border:0;color:#241a00;font-weight:700;cursor:pointer}
+.row+.row{margin-top:.8rem}
+.step{display:grid;grid-template-columns:3rem 1fr 3rem;gap:.5rem;margin-top:.2rem}
+.step input{min-width:0;text-align:center}
+.head{display:flex;justify-content:space-between;align-items:center}
+.head button{width:3rem}
+.grid{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin:.6rem 0;text-align:center}
+.grid button{background:none;border:1px solid var(--line);color:var(--ink);font-weight:400;padding:.2rem 0;min-width:0}
+.grid button.on{background:var(--accent);color:#241a00}
+.grid button:disabled{opacity:.35;cursor:default}
+.grid small{display:block;min-height:1.3em;font-size:.65rem}
+form{display:grid;gap:.5rem;margin-top:.6rem}
+ul{list-style:none;margin:.4rem 0 0;padding:0}
+li{display:flex;gap:.6rem;align-items:center;border-top:1px solid var(--line);padding:.3rem 0}
+li span{flex:1;min-width:0;overflow-wrap:anywhere}
+li button{width:auto;background:none;color:var(--bad)}
+</style>
+</head>
+<body>
+<main>
+  <h1>My Allowance</h1>
+  <p class="soft" id="date"></p>
+  <section id="hero">
+    <p class="soft" id="lead"></p>
+    <div id="big"></div>
+    <div class="bar"><i id="fill"></i></div>
+    <p class="soft" id="sub"></p>
+  </section>
+  <section>
+    <label>Allowance<input id="allowance" type="number" min="0" inputmode="decimal"></label>
+  </section>
+  <section id="rows"></section>
+  <section>
+    <p class="soft">Extra expenses (this day only)</p>
+    <ul id="list"></ul>
+    <form id="add">
+      <input id="what" maxlength="40" placeholder="What was it?" aria-label="What was it?" required>
+      <input id="amt" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="Amount" aria-label="Amount" required>
+      <button>Add expense</button>
+    </form>
+  </section>
+  <section>
+    <p class="soft">My savings</p>
+    <h1 id="total"></h1>
+    <p class="soft" id="status"></p>
+    <label>Money I already have<input id="start" type="number" inputmode="decimal" placeholder="0"></label>
+  </section>
+  <section>
+    <div class="head">
+      <button type="button" id="prev" aria-label="Previous month">‹</button>
+      <strong id="month"></strong>
+      <button type="button" id="next" aria-label="Next month">›</button>
+    </div>
+    <div class="grid" id="grid"></div>
+    <p class="soft">Tap a day to view or fix it. +40 means you saved ₱40, and a dot means the day is recorded.</p>
+  </section>
+</main>
+<script>
+const KEY = "allowance-daily";
+const CATS = { food: "Food", commute: "Commute", savings: "Savings" };
+const dateKey = (d = new Date()) => d.toLocaleDateString("en-CA"); // YYYY-MM-DD
+const today = dateKey();
+
+// One entry per day, for example days["2026-12-21"]
+let days = {};
+try { days = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) {}
+// Money you had before using the app
+let start = 0;
+try { start = Number(localStorage.getItem("allowance-start")) || 0; } catch (e) {}
+
+let selected = today;
+let data;
+const view = new Date();
+view.setDate(1);
+
+const $ = id => document.getElementById(id);
+const peso = n => n.toLocaleString("en-PH", { style: "currency", currency: "PHP" });
+const used = d => d.food + d.commute + d.savings + (d.extras || []).reduce((sum, x) => sum + x.amt, 0);
+const esc = text => text.replace(/[&<>"]/g, c => "&#" + c.charCodeAt(0) + ";");
+const dayInputs = () => document.querySelectorAll("#allowance, #rows input");
+
+$("rows").innerHTML = Object.entries(CATS).map(([k, name]) => `
+  <div class="row">
+    <label for="${k}">${name}</label>
+    <div class="step">
+      <button type="button" data-k="${k}" data-d="-10" aria-label="Less ${name}">−</button>
+      <input id="${k}" type="number" min="0" inputmode="decimal">
+      <button type="button" data-k="${k}" data-d="10" aria-label="More ${name}">+</button>
+    </div>
+  </div>`).join("");
+
+function show() {
+  // Leftover (or shortfall) from all days before the one shown
+  const carry = Object.entries(days)
+    .filter(([date]) => date < selected)
+    .reduce((sum, [, d]) => sum + d.allowance - used(d), 0);
+  const money = carry + data.allowance;
+  const left = money - used(data);
+  const total = Object.entries(days)
+    .filter(([date]) => date !== selected)
+    .reduce((sum, [, d]) => sum + d.savings, data.savings);
+
+  $("lead").textContent = left < 0 ? "You're short by" : "Left over";
+  $("big").textContent = peso(Math.abs(left));
+  $("sub").textContent = `From earlier days: ${peso(carry)}. This day's allowance: ${peso(data.allowance)}.`;
+  $("fill").style.width = (money > 0 ? Math.min(100, used(data) / money * 100) : used(data) ? 100 : 0) + "%";
+  $("total").textContent = peso(start + total);
+  $("list").innerHTML = data.extras
+    .map((x, i) => `<li><span>${esc(x.name)}</span><b>${peso(x.amt)}</b><button type="button" data-i="${i}" aria-label="Delete">✕</button></li>`)
+    .join("");
+  drawCalendar();
+}
+
+function drawCalendar() {
+  const y = view.getFullYear(), m = view.getMonth();
+  $("month").textContent = view.toLocaleDateString("en-PH", { month: "long", year: "numeric" });
+  let html = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].map(d => `<span>${d}</span>`).join("");
+  html += "<span></span>".repeat(view.getDay());
+  const last = new Date(y, m + 1, 0).getDate();
+  for (let n = 1; n <= last; n++) {
+    const key = dateKey(new Date(y, m, n));
+    const d = days[key];
+    const mark = d ? (d.savings ? "+" + d.savings : "•") : "";
+    html += `<button type="button" data-date="${key}" class="${key === selected ? "on" : ""}" ${key > today ? "disabled" : ""}>${n}<small>${mark}</small></button>`;
+  }
+  $("grid").innerHTML = html;
+}
+
+function loadDay(key) {
+  selected = key;
+  data = { allowance: 200, food: 100, commute: 100, savings: 0, extras: [], ...days[key] };
+  dayInputs().forEach(input => input.value = data[input.id] || "");
+  $("date").textContent = new Date(key + "T00:00").toDateString() + (key === today ? " (today)" : "");
+  show();
+}
+
+function store(key, value) {
+  try {
+    localStorage.setItem(key, value);
+    $("status").textContent = "Saved";
+  } catch (e) {
+    $("status").textContent = "Not saved: this browser is blocking storage.";
+  }
+}
+
+function save() {
+  days[selected] = data;
+  store(KEY, JSON.stringify(days));
+  show();
+}
+
+dayInputs().forEach(input => {
+  input.placeholder = "0";
+  input.oninput = () => {
+    data[input.id] = Math.max(0, Number(input.value) || 0);
+    save();
+  };
+});
+
+$("rows").onclick = e => {
+  const { k, d } = e.target.dataset;
+  if (!k) return;
+  data[k] = Math.max(0, data[k] + Number(d));
+  $(k).value = data[k];
+  save();
+};
+
+$("add").onsubmit = e => {
+  e.preventDefault();
+  data.extras.push({ name: $("what").value.trim() || "Expense", amt: Number($("amt").value) });
+  e.target.reset();
+  save();
+};
+$("list").onclick = e => {
+  const i = e.target.dataset.i;
+  if (i === undefined) return;
+  data.extras.splice(i, 1);
+  save();
+};
+
+$("start").value = start || "";
+$("start").oninput = () => {
+  start = Number($("start").value) || 0;
+  store("allowance-start", start);
+  show();
+};
+
+$("prev").onclick = () => { view.setMonth(view.getMonth() - 1); drawCalendar(); };
+$("next").onclick = () => { view.setMonth(view.getMonth() + 1); drawCalendar(); };
+$("grid").onclick = e => {
+  const button = e.target.closest("button");
+  if (!button) return;
+  loadDay(button.dataset.date);
+  scrollTo({ top: 0, behavior: "smooth" });
+};
+
+// Start a fresh day if the page was left open past midnight
+const checkDay = () => { if (dateKey() !== today) location.reload(); };
+document.onvisibilitychange = checkDay;
+setInterval(checkDay, 60000);
+
+loadDay(today);
+
+// Offline support (works from the online link, such as GitHub Pages)
+try { navigator.serviceWorker.register("sw.js").catch(() => {}); } catch (e) {}
+</script>
+</body>
+</html>
