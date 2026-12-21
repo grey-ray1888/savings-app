@@ -36,6 +36,15 @@ ul{list-style:none;margin:.4rem 0 0;padding:0}
 li{display:flex;gap:.6rem;align-items:center;border-top:1px solid var(--line);padding:.3rem 0}
 li span{flex:1;min-width:0;overflow-wrap:anywhere}
 li button{width:auto;background:none;color:var(--bad)}
+.check{display:flex;gap:.5rem;align-items:center;margin:.6rem 0}
+.check input{width:auto}
+#fromSavings,#addsave,#undosave,#saveamt,#addtosave,#undoadd,#setstart{margin-top:.5rem}
+#undosave,#undoadd{background:none;border:1px solid var(--line);color:var(--ink)}
+#savebox{background:var(--accent);color:#241a00}
+#savebox p{margin:0}
+#total{font-size:1.1rem;font-weight:700;overflow-wrap:anywhere}
+#editamt{margin-top:.5rem;color:var(--ink)}
+#editsave,#savesave{width:auto;margin-top:.5rem;padding:.3rem .8rem;background:#241a00;color:#fff}
 </style>
 </head>
 <body>
@@ -49,9 +58,18 @@ li button{width:auto;background:none;color:var(--bad)}
     <p class="soft" id="sub"></p>
   </section>
   <section>
-    <label>Allowance<input id="allowance" type="number" min="0" inputmode="decimal"></label>
+    <label>Current allowance<input id="allowance" type="number" min="0" inputmode="decimal" placeholder="0"></label>
+    <input id="fromSavings" type="number" min="0" inputmode="decimal" placeholder="Amount from savings" aria-label="Amount from savings">
+    <button type="button" id="addsave">Add savings to allowance</button>
+    <button type="button" id="undosave" hidden></button>
+    <p class="soft" id="math"></p>
   </section>
   <section id="rows"></section>
+  <section>
+    <label>Savings<input id="saveamt" type="number" min="0" inputmode="decimal" placeholder="Amount to add"></label>
+    <button type="button" id="addtosave">Add to savings</button>
+    <button type="button" id="undoadd" hidden></button>
+  </section>
   <section>
     <p class="soft">Extra expenses (this day only)</p>
     <ul id="list"></ul>
@@ -61,11 +79,15 @@ li button{width:auto;background:none;color:var(--bad)}
       <button>Add expense</button>
     </form>
   </section>
-  <section>
-    <p class="soft">My savings</p>
-    <h1 id="total"></h1>
-    <p class="soft" id="status"></p>
-    <label>Money I already have<input id="start" type="number" inputmode="decimal" placeholder="0"></label>
+  <section id="savebox">
+    <p>My savings</p>
+    <div id="total"></div>
+    <button type="button" id="editsave">Edit amount</button>
+    <div id="editbox" hidden>
+      <input id="editamt" type="number" step="0.01" inputmode="decimal" placeholder="Total you have now" aria-label="Total you have now">
+      <button type="button" id="savesave">Save amount</button>
+    </div>
+    <p id="status"></p>
   </section>
   <section>
     <div class="head">
@@ -79,7 +101,7 @@ li button{width:auto;background:none;color:var(--bad)}
 </main>
 <script>
 const KEY = "allowance-daily";
-const CATS = { food: "Food", commute: "Commute", savings: "Savings" };
+const CATS = { food: "Food", commute: "Commute" };
 const dateKey = (d = new Date()) => d.toLocaleDateString("en-CA"); // YYYY-MM-DD
 const today = dateKey();
 
@@ -99,7 +121,7 @@ const $ = id => document.getElementById(id);
 const peso = n => n.toLocaleString("en-PH", { style: "currency", currency: "PHP" });
 const used = d => d.food + d.commute + d.savings + (d.extras || []).reduce((sum, x) => sum + x.amt, 0);
 const esc = text => text.replace(/[&<>"]/g, c => "&#" + c.charCodeAt(0) + ";");
-const dayInputs = () => document.querySelectorAll("#allowance, #rows input");
+const dayInputs = () => document.querySelectorAll("#rows input");
 
 $("rows").innerHTML = Object.entries(CATS).map(([k, name]) => `
   <div class="row">
@@ -111,22 +133,41 @@ $("rows").innerHTML = Object.entries(CATS).map(([k, name]) => `
     </div>
   </div>`).join("");
 
+// The allowance box includes anything added from savings
+function showAllowance() {
+  $("allowance").value = data.allowance + data.fromSavings || "";
+  $("undosave").hidden = !data.fromSavings;
+  $("undosave").textContent = `Put ${peso(data.fromSavings)} back in savings`;
+}
+
+function showSaved() {
+  $("undoadd").hidden = !data.savings;
+  $("undoadd").textContent = `Undo ${peso(data.savings)} added this day`;
+}
+
+// Money you had, plus everything saved, minus what was moved into allowance
+function savingsTotal() {
+  return Object.entries(days)
+    .filter(([date]) => date !== selected)
+    .reduce((sum, [, d]) => sum + d.savings - (d.fromSavings || 0), start + data.savings - data.fromSavings);
+}
+
 function show() {
   // Leftover (or shortfall) from all days before the one shown
   const carry = Object.entries(days)
     .filter(([date]) => date < selected)
-    .reduce((sum, [, d]) => sum + d.allowance - used(d), 0);
-  const money = carry + data.allowance;
+    .reduce((sum, [, d]) => sum + d.allowance + (d.fromSavings || 0) - used(d), 0);
+  const money = carry + data.allowance + data.fromSavings;
   const left = money - used(data);
-  const total = Object.entries(days)
-    .filter(([date]) => date !== selected)
-    .reduce((sum, [, d]) => sum + d.savings, data.savings);
 
   $("lead").textContent = left < 0 ? "You're short by" : "Left over";
   $("big").textContent = peso(Math.abs(left));
-  $("sub").textContent = `From earlier days: ${peso(carry)}. This day's allowance: ${peso(data.allowance)}.`;
+  $("sub").textContent = `${peso(used(data))} of ${peso(money)} spent or set aside.`;
+  let math = `${peso(data.allowance)} allowance ${carry < 0 ? "− " + peso(-carry) + " short" : "+ " + peso(carry) + " left over"} from past days`;
+  if (data.fromSavings) math += ` + ${peso(data.fromSavings)} from savings`;
+  $("math").textContent = `${math} = ${peso(money)} to spend`;
   $("fill").style.width = (money > 0 ? Math.min(100, used(data) / money * 100) : used(data) ? 100 : 0) + "%";
-  $("total").textContent = peso(start + total);
+  $("total").textContent = peso(savingsTotal());
   $("list").innerHTML = data.extras
     .map((x, i) => `<li><span>${esc(x.name)}</span><b>${peso(x.amt)}</b><button type="button" data-i="${i}" aria-label="Delete">✕</button></li>`)
     .join("");
@@ -150,7 +191,11 @@ function drawCalendar() {
 
 function loadDay(key) {
   selected = key;
-  data = { allowance: 200, food: 100, commute: 100, savings: 0, extras: [], ...days[key] };
+  data = { allowance: 200, food: 100, commute: 100, savings: 0, fromSavings: 0, extras: [], ...days[key] };
+  $("fromSavings").value = "";
+  showAllowance();
+  $("saveamt").value = "";
+  showSaved();
   dayInputs().forEach(input => input.value = data[input.id] || "");
   $("date").textContent = new Date(key + "T00:00").toDateString() + (key === today ? " (today)" : "");
   show();
@@ -187,6 +232,27 @@ $("rows").onclick = e => {
   save();
 };
 
+$("allowance").oninput = () => {
+  data.allowance = Math.max(0, (Number($("allowance").value) || 0) - data.fromSavings);
+  save();
+};
+$("allowance").onchange = showAllowance;
+$("addsave").onclick = () => {
+  const wanted = Number($("fromSavings").value) || 0;
+  if (wanted <= 0) return;
+  const available = Math.max(0, savingsTotal());
+  data.fromSavings += Math.min(wanted, available);
+  $("fromSavings").value = "";
+  showAllowance();
+  save();
+  if (wanted > available) $("math").textContent += ` (You only had ${peso(available)} in savings.)`;
+};
+$("undosave").onclick = () => {
+  data.fromSavings = 0;
+  showAllowance();
+  save();
+};
+
 $("add").onsubmit = e => {
   e.preventDefault();
   data.extras.push({ name: $("what").value.trim() || "Expense", amt: Number($("amt").value) });
@@ -200,11 +266,34 @@ $("list").onclick = e => {
   save();
 };
 
-$("start").value = start || "";
-$("start").oninput = () => {
-  start = Number($("start").value) || 0;
+$("editsave").onclick = () => {
+  $("editbox").hidden = !$("editbox").hidden;
+  $("editamt").value = savingsTotal();
+};
+$("savesave").onclick = () => {
+  const amount = Number($("editamt").value || NaN);
+  if (isNaN(amount)) return;
+  start += amount - savingsTotal();
   store("allowance-start", start);
+  $("editbox").hidden = true;
   show();
+};
+$("addtosave").onclick = () => {
+  const amount = Number($("saveamt").value) || 0;
+  if (amount <= 0) return;
+  data.savings += amount;
+  $("saveamt").value = "";
+  showSaved();
+  save();
+};
+$("undoadd").onclick = () => {
+  if (savingsTotal() < data.savings) {
+    $("status").textContent = "Some of this is already in your allowance. Put that back first.";
+    return;
+  }
+  data.savings = 0;
+  showSaved();
+  save();
 };
 
 $("prev").onclick = () => { view.setMonth(view.getMonth() - 1); drawCalendar(); };
